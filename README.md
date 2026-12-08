@@ -10,7 +10,12 @@ per rule.
 conda create -n incose-eval python=3.12 -y
 conda activate incose-eval
 pip install -r requirements.txt
+cp .env.example .env   # then fill in your API key / LLM_MODEL
 ```
+
+The model is chosen with `LLM_MODEL` using LangChain's `provider:model` format
+(default `anthropic:claude-opus-5-5`). For other providers, install the matching
+`langchain-<provider>` package.
 
 ## Run
 

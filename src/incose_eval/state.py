@@ -2,7 +2,14 @@
 
 from typing import Annotated, TypedDict
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+
+class RuleVerdict(BaseModel):
+    """Structured output the LLM fills for one rule."""
+
+    passed: bool = Field(description="True if the requirement complies with the rule.")
+    explanation: str = Field(description="Short justification of the verdict.")
 
 
 class RuleResult(BaseModel):

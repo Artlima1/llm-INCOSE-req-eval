@@ -2,20 +2,21 @@
 
 from collections.abc import Callable
 
+from .llm import get_llm
+from .prompts import build_messages
 from .rules import Rule
-from .state import EvalState, RuleResult
+from .state import EvalState, RuleResult, RuleVerdict
 
 
 def evaluate_rule(rule: Rule, requirement: str) -> RuleResult:
-    """Check a single rule against a requirement.
-
-    DUMMY: the prompt / LLM call will go here.
-    """
+    """Ask the LLM whether `requirement` complies with `rule`."""
+    llm = get_llm().with_structured_output(RuleVerdict)
+    verdict: RuleVerdict = llm.invoke(build_messages(rule, requirement))
     return RuleResult(
         rule_id=rule.id,
         rule_name=rule.name,
-        passed=True,
-        explanation="DUMMY: not implemented",
+        passed=verdict.passed,
+        explanation=verdict.explanation,
     )
 
 

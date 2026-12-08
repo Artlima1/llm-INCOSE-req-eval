@@ -1,2 +1,6 @@
 langgraph
+langchain
+langchain-anthropic
 pydantic
+python-dotenv
+langchain-ollama
