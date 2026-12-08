@@ -23,3 +23,16 @@ The model is chosen with `LLM_MODEL` using LangChain's `provider:model` format
 cd src
 python -m incose_eval "The system shall log every failed login attempt."
 ```
+
+## Evaluate on the dataset
+
+Runs the graph on every requirement in `data/requirements_INCOSE_violations.csv`
+(TRUE = rule violated), compares the verdicts with the labels, and writes
+`predictions.csv`, `metrics.json` and `report.md` to `results/<timestamp>_<model>/`.
+Only rules that are both implemented in `rules.py` and labelled in the dataset are evaluated.
+
+```bash
+cd src
+python -m incose_eval.evaluate            # whole dataset
+python -m incose_eval.evaluate --limit 1  # quick smoke test
+```
