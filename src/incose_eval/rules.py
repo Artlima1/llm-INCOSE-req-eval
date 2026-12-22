@@ -5,6 +5,8 @@ from enum import Enum
 
 
 class RuleCategory(str, Enum):
+    """High-level categories grouping rules in the INCOSE Guide to Writing Requirements."""
+
     ACCURACY = "Accuracy"
     CONCISION = "Concision"
     NON_AMBIGUITY = "Non-ambiguity"
@@ -23,6 +25,7 @@ class RuleCategory(str, Enum):
 
 @dataclass(frozen=True)
 class RuleExample:
+    """Labeled pass/fail example used to guide LLM evaluation in few-shot prompts."""
 
     requirement: str
     passed: bool
@@ -31,6 +34,12 @@ class RuleExample:
 
 @dataclass(frozen=True)
 class Rule:
+    """Immutable specification of a single INCOSE rule.
+
+    `notes` provides clarifying guidance and edge-case exceptions injected by
+    extended prompt strategies; `examples` holds balanced pass/fail few-shot cases.
+    """
+
     id: str
     name: str
     category: RuleCategory
@@ -39,6 +48,9 @@ class Rule:
     examples: tuple[RuleExample, ...] = ()
 
 
+# Complete catalog of the 42 INCOSE rules (R1-R42), ordered by ID.
+# Each entry pairs the official rule definition with guidance notes and
+# balanced PASS/FAIL examples for optional few-shot prompting.
 RULES: list[Rule] = [
     Rule(
         id="R1",
@@ -256,9 +268,9 @@ RULES: list[Rule] = [
                 explanation="Omits the measurement scale (Celsius, Fahrenheit, or Kelvin) for '30 degrees'.",
             ),
             RuleExample(
-                requirement="When powered on, the System shall establish communications per ICD-01 with at least 4 in less than or equal to 10 seconds.",
+                requirement="The Controller shall trigger the 50 Hz timer within 1.5 minutes of hardware reset.",
                 passed=False,
-                explanation="Uses an incomplete unit for '4' without stating what is being counted.",
+                explanation="Mixes inconsistent time scales within the same statement ('Hz', cycles per second, together with 'minutes' instead of 'seconds').",
             ),
         ),
     ),
@@ -275,6 +287,7 @@ RULES: list[Rule] = [
             "'sufficient', 'adequate', 'appropriate', 'efficient', 'effective', "
             "'proficient', 'reasonable', 'customary'), and vague adverbs ('usually', "
             "'approximately', 'sufficiently', 'typically', and similar '-ly' words)."
+            "The listed terms are non-exhaustive examples; flag any other vague/ambiguous phrasing or unquantified temporal dependency."
         ),
         examples=(
             RuleExample(
@@ -874,12 +887,14 @@ RULES: list[Rule] = [
         name="Pronouns",
         category=RuleCategory.COMPLETENESS,
         description="Avoid the use of personal and indefinite pronouns.",
-        notes=(
+       notes=(
             "Repeat proper nouns in full instead of using personal pronouns "
             "('it', 'this', 'that', 'he', 'she', 'they', 'them', 'his') or "
             "indefinite pronouns ('all', 'another', 'any', 'anybody', 'anything', "
-            "'both', 'each', 'either', 'every', 'few', 'many', 'most', 'much', "
-            "'neither', 'none', 'several', 'some', 'someone', 'something', 'such')."
+            "'both', 'either', 'every', 'few', 'many', 'most', 'much', 'neither', "
+            "'none', 'several', 'some', 'someone', 'something', 'such'). "
+            "Exception: 'each' used as a determiner before an explicit noun "
+            "(e.g. 'each Line_Item') is permitted and preferred per R32."
         ),
         examples=(
             RuleExample(
@@ -947,7 +962,11 @@ RULES: list[Rule] = [
         description="Avoid using unachievable absolutes.",
         notes=(
             "Avoid unachievable or infinitely verifiable absolutes such as "
-            "'100% availability', 'all', 'every', 'always', and 'never'."
+            "'100% availability', 'all', 'every', 'always', and 'never'. "
+            "Treat 'all' and 'every' as violations whenever they refer to a set "
+            "that is not explicitly enumerated and closed within the requirement "
+            "itself (e.g. 'all other activities', 'all operating conditions'), "
+            "even if the set might be finite in the surrounding system context."
         ),
         examples=(
             RuleExample(
@@ -1276,7 +1295,8 @@ RULES: list[Rule] = [
         ),
         notes=(
             "Replace indefinite temporal keywords with explicit, measurable "
-            "timing constraints."
+            "timing constraints. The listed terms are non-exhaustive examples;"
+            "flag any other vague/ambiguous phrasing or unquantified temporal dependency."
         ),
         examples=(
             RuleExample(
@@ -1556,4 +1576,17 @@ RULES: list[Rule] = [
     ),
 ]
 
+# Fast lookup table mapping rule IDs (e.g., "R1") to their Rule definitions.
 RULES_BY_ID: dict[str, Rule] = {rule.id: rule for rule in RULES}
+
+# Rules that apply to an entire set of requirements or project-wide artifacts
+# (classification, duplicates, cross-requirement consistency, style, modularity)
+# and therefore cannot be fully assessed on a single requirement in isolation.
+SET_LEVEL_RULE_IDS: frozenset[str] = frozenset(
+    {"R29", "R30", "R36", "R37", "R39", "R41", "R42"}
+)
+
+# Subset of the 35 rules applicable when evaluating a single requirement on its own.
+SINGLE_REQUIREMENT_RULES: list[Rule] = [
+    rule for rule in RULES if rule.id not in SET_LEVEL_RULE_IDS
+]
