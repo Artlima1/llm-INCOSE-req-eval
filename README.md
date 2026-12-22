@@ -33,6 +33,28 @@ Only rules that are both implemented in `rules.py` and labelled in the dataset a
 
 ```bash
 cd src
-python -m incose_eval.evaluate            # whole dataset
-python -m incose_eval.evaluate --limit 1  # quick smoke test
+# Whole dataset (default strategy: role)
+python -m incose_eval.evaluate
+
+# Quick smoke test on the first requirement
+python -m incose_eval.evaluate --limit 1
+
+# Compare prompting strategies (zero_shot | role | notes | few_shot | cot | full)
+python -m incose_eval.evaluate --strategy zero_shot
+python -m incose_eval.evaluate --strategy notes
+python -m incose_eval.evaluate --strategy few_shot --num-examples 4
+python -m incose_eval.evaluate --strategy cot
+python -m incose_eval.evaluate --strategy full --num-examples 4
+
+# Tune concurrency (e.g. lower for local Ollama or rate-limited APIs)
+python -m incose_eval.evaluate --max-concurrency 2
+
+# Custom dataset path and output directory
+python -m incose_eval.evaluate --data ../data/requirements_INCOSE_violations.csv --out ../results
+
+# Override model or temperature for a single run
+LLM_MODEL=ollama:qwen2.5:14b LLM_TEMPERATURE=0 python -m incose_eval.evaluate --limit 5
+
+# Show all CLI flags
+python -m incose_eval.evaluate --help
 ```
