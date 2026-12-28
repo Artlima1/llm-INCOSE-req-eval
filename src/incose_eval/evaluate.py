@@ -1,7 +1,8 @@
 """Evaluate the rule graph against a ground-truth dataset and write a report.
 
-Dataset format: CSV with `requirement_id`, `requirement_text` and one TRUE/FALSE
-column per rule, where TRUE means the requirement VIOLATES that rule.
+Dataset format: CSV with an ID column, a text column and one label column per rule,
+where TRUE or 1 means the requirement VIOLATES that rule. A column can also cover
+several rules (`R07&08`, `R12-14`): it is violated if ANY of those rules is violated.
 
 Usage (from src/):
     python -m incose_eval.evaluate [--data PATH] [--out DIR] [--limit N]
@@ -20,12 +21,18 @@ from pathlib import Path
 from .graph import build_graph, evaluate_requirement
 from .llm import DEFAULT_MODEL
 from .prompts import DEFAULT_STRATEGY, PromptStrategy
-from .rules import RULES
+from .rules import RULES, RULES_BY_ID
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DATA = REPO_ROOT / "data" / "requirements_INCOSE_violations.csv"
 DEFAULT_OUT = REPO_ROOT / "results"
-RULE_COLUMN = re.compile(r"^R\d+$")
+
+# Column names used by the different datasets (the first one found is used).
+# `uuid` (originals) and `base_id` (rewrites) hold the same value for the same requirement.
+ID_COLUMNS = ("requirement_id", "uuid", "base_id")
+TEXT_COLUMNS = ("requirement_text", "text")
+RULE_COLUMN = re.compile(r"^R\d+([&-]\d+)*$")  # R7, R07, R07&08, R12-14
+LABELS = {"TRUE": True, "1": True, "FALSE": False, "0": False}
 
 PREDICTION_FIELDS = [
     "requirement_id",
@@ -37,20 +44,36 @@ PREDICTION_FIELDS = [
 ]
 
 
-def load_dataset(path: Path) -> tuple[list[dict], list[str]]:
-    """Return (rows, rule_columns). Each row: {"id", "text", "labels": {rule: bool}}."""
-    with path.open(newline="", encoding="utf-8") as f:
+def parse_rule_column(column: str) -> list[str]:
+    """Rule IDs covered by a column: R07 -> [R7], R07&08 -> [R7, R8], R12-14 -> [R12, R13, R14]."""
+    numbers = [int(n) for n in re.findall(r"\d+", column)]
+    if "-" in column:
+        numbers = list(range(numbers[0], numbers[-1] + 1))
+    return [f"R{n}" for n in numbers]
+
+
+def load_dataset(path: Path) -> tuple[list[dict], dict[str, list[str]]]:
+    """Return (rows, checks).
+
+    rows: [{"id", "text", "labels": {check: bool}}]
+    checks: {name: rule IDs}, e.g. {"R1": ["R1"], "R7/R8": ["R7", "R8"]}
+    """
+    with path.open(newline="", encoding="utf-8-sig") as f:
         reader = csv.DictReader(f)
-        rule_cols = [c for c in reader.fieldnames or [] if RULE_COLUMN.match(c)]
+        header = reader.fieldnames or []
+        id_col = next(c for c in ID_COLUMNS if c in header)
+        text_col = next(c for c in TEXT_COLUMNS if c in header)
+        rule_cols = [c for c in header if RULE_COLUMN.match(c)]
+        names = {c: "/".join(parse_rule_column(c)) for c in rule_cols}
         rows = [
             {
-                "id": r["requirement_id"],
-                "text": r["requirement_text"],
-                "labels": {c: r[c].strip().upper() == "TRUE" for c in rule_cols},
+                "id": r[id_col],
+                "text": r[text_col],
+                "labels": {names[c]: LABELS[r[c].strip().upper()] for c in rule_cols},
             }
             for r in reader
         ]
-    return rows, rule_cols
+    return rows, {names[c]: parse_rule_column(c) for c in rule_cols}
 
 
 def compute_metrics(pairs: list[tuple[bool, bool]]) -> dict:
@@ -126,13 +149,14 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    rows, rule_cols = load_dataset(args.data)
+    rows, checks = load_dataset(args.data)
     if args.limit is not None:
         rows = rows[: args.limit]
 
-    # Evaluate only rules that are both present in the dataset and defined in RULES.
-    rules = [r for r in RULES if r.id in rule_cols]
-    skipped = [c for c in rule_cols if c not in {r.id for r in rules}]
+    # Evaluate only checks whose rules are all defined in RULES.
+    skipped = [name for name, ids in checks.items() if not all(i in RULES_BY_ID for i in ids)]
+    checks = {name: ids for name, ids in checks.items() if name not in skipped}
+    rules = [r for r in RULES if any(r.id in ids for ids in checks.values())]
     if not rules:
         raise SystemExit("No implemented rule matches the dataset columns.")
     model = os.getenv("LLM_MODEL", DEFAULT_MODEL)
@@ -151,7 +175,7 @@ def main() -> None:
     print(f"Strategy: {args.strategy} (num_examples={args.num_examples})")
     print(f"Max concurrency: {args.max_concurrency}")
     print(f"Output dir: {out_dir}")
-    print(f"Evaluating rules: {', '.join(r.id for r in rules)}")
+    print(f"Evaluating rules: {', '.join(checks)}")
     print(f"Skipped (not implemented): {', '.join(skipped) or '-'}\n")
 
     graph = build_graph(rules, strategy=args.strategy, num_examples=args.num_examples)
@@ -179,30 +203,40 @@ def main() -> None:
             state_results = state.get("results", {})
             state_errors = state.get("errors", {})
 
-            for rule in rules:
+            for name, rule_ids in checks.items():
                 # Per-rule node failures are caught inside the graph and recorded in `state["errors"]`.
-                if rule.id in state_errors:
-                    err_msg = state_errors[rule.id]
-                    errors.append({
-                        "requirement_id": row["id"],
-                        "rule_id": rule.id,
-                        "error": err_msg,
-                    })
-                    print(f"    ERROR [{rule.id}]: {err_msg}", flush=True)
+                failed = [i for i in rule_ids if i in state_errors]
+                if failed:
+                    for rule_id in failed:
+                        err_msg = state_errors[rule_id]
+                        errors.append({
+                            "requirement_id": row["id"],
+                            "rule_id": rule_id,
+                            "error": err_msg,
+                        })
+                        print(f"    ERROR [{rule_id}]: {err_msg}", flush=True)
                     continue
 
-                result = state_results[rule.id]
-                expected = row["labels"][rule.id]
+                results = [state_results[i] for i in rule_ids]
+                expected = row["labels"][name]
                 # Invert polarity: the LLM reports compliance (`passed`), whereas dataset
                 # ground truth and metrics treat a rule violation as the positive class.
-                predicted = not result.passed
+                # A combined check is violated if any of its rules is violated.
+                predicted = any(not r.passed for r in results)
+                if len(results) == 1:
+                    explanation = results[0].explanation
+                else:
+                    explanation = " | ".join(
+                        f"{r.rule_id} {'PASS' if r.passed else 'FAIL'}: {r.explanation}"
+                        for r in results
+                    )
                 pred_row = {
                     "requirement_id": row["id"],
-                    "rule_id": rule.id,
+                    "rule_id": name,
                     "expected_violation": expected,
                     "predicted_violation": predicted,
                     "correct": expected == predicted,
-                    "explanation": result.explanation,
+                    "explanation": explanation,
                 }
                 predictions.append(pred_row)
                 writer.writerow(pred_row)
@@ -212,8 +246,8 @@ def main() -> None:
     # Compute per-rule metrics, micro-averaged overall metrics, and unweighted macro averages.
     pairs = lambda preds: [(p["expected_violation"], p["predicted_violation"]) for p in preds]
     per_rule = {
-        r.id: compute_metrics(pairs([p for p in predictions if p["rule_id"] == r.id]))
-        for r in rules
+        name: compute_metrics(pairs([p for p in predictions if p["rule_id"] == name]))
+        for name in checks
     }
     metrics = {
         **per_rule,
@@ -231,7 +265,7 @@ def main() -> None:
         "date": datetime.now().isoformat(timespec="seconds"),
         "n_requirements": len(rows),
         "n_errors": len(errors),
-        "rules_evaluated": [r.id for r in rules],
+        "rules_evaluated": list(checks),
         "rules_skipped": skipped,
         "metrics": metrics,
         "errors": errors,
