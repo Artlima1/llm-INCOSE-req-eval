@@ -1,0 +1,70 @@
+% Question 1 (RQ1). Compiles on its own; to use the course template,
+% copy everything between "BEGIN SECTION" and "END SECTION".
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[margin=2.3cm,top=2.2cm,bottom=2.2cm]{geometry}
+\usepackage{booktabs}
+\usepackage{enumitem}\setlist{itemsep=2pt,topsep=4pt}
+\usepackage{microtype}
+
+\title{RQ1: How accurately can an LLM identify INCOSE rule violations?}
+\author{Ameer Alkubaisi}
+\date{}
+\usepackage{titling}\setlength{\droptitle}{-4.5em}\predate{}\postdate{}
+
+\begin{document}
+\maketitle
+
+% ===== BEGIN SECTION =====
+\section{What we did}
+
+We gave Claude Haiku 5.5 one requirement and one INCOSE rule at a time and asked whether the requirement breaks the rule. The model answered with a short explanation and a verdict (pass or fail). We then compared its verdicts with the labels in the data.
+
+We used a zero-shot prompt: only the rule and the requirement, with no role, extra guidance or examples. We tested three files:
+
+\begin{itemize}
+\item \texttt{requirements\_INCOSE\_violations.csv}: 30 requirements, labelled for 16 rules.
+\item \texttt{original\_requirements.csv}: 75 badly written requirements, labelled for 31 rules.
+\item \texttt{random\_improvements.csv}: improved versions of those 75, labelled for the same 31 rules.
+\end{itemize}
+
+The last two files give one shared label to R7--R8 and one to R12--R14, so we counted each group as broken if the model flagged at least one of its rules.
+
+\section{Results}
+
+\begin{table}[h]
+\centering
+\caption{Zero-shot results.}
+\small
+\begin{tabular}{lrccc}
+\toprule
+File & Violations & Precision & Recall & F1 \\
+\midrule
+\texttt{requirements\_INCOSE\_violations} & 57  & 0.44 & 0.54 & \textbf{0.48} \\
+\texttt{original\_requirements}           & 275 & 0.37 & 0.75 & \textbf{0.49} \\
+\texttt{random\_improvements}             & 112 & 0.21 & 0.69 & \textbf{0.32} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\noindent Precision is the share of reported violations that are correct. Recall is the share of real violations that the model found. F1 combines the two.
+
+The model finds 54--75\% of the violations, but only 21--44\% of its reports are correct.
+
+The score is lower on \texttt{random\_improvements} because these requirements contain far fewer violations, so false alarms make up a larger share of the reports. The model does notice the improvement: it reports fewer violations for 53 of the 75 improved requirements.
+
+\section{Why the model makes mistakes}
+
+\begin{itemize}
+\item \textbf{It expects numbers everywhere.} It often reports R33 (range of values) and R34 (measurable performance) even when the requirement says nothing about performance. These two rules cause 24\% of all false alarms.
+\item \textbf{It lacks context.} It reports names such as ``LIR'' (the lid installer robot) as abbreviations under R38, because the prompt never explains them.
+\item \textbf{It finds the problem but picks the wrong rule.} In ``Shutdown shall occur automatically'', the label marks a wrong subject (R3), but the model reports R2 (active voice).
+\end{itemize}
+
+\section{Answer}
+
+With a simple prompt, Claude Haiku 5.5 is moderately accurate (F1 from 0.32 to 0.49). It finds most of the violations but raises too many false alarms, so a person still needs to check its output.
+% ===== END SECTION =====
+\end{document}
